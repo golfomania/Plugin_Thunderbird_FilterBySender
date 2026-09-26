@@ -22,7 +22,7 @@ fi
 
 # Create the XPI package
 echo "Creating XPI package..."
-zip -r filter-by-sender.xpi \
+zip -X -r filter-by-sender.xpi \
     manifest.json \
     background.js \
     sender-stats.html \
@@ -32,7 +32,8 @@ zip -r filter-by-sender.xpi \
     > /dev/null 2>&1
 
 if [ -f "filter-by-sender.xpi" ]; then
-    echo "✓ Build successful: filter-by-sender.xpi"
+    VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' manifest.json | head -1)
+    echo "✓ Build successful: filter-by-sender.xpi (version $VERSION)"
     echo ""
     echo "To install in Thunderbird:"
     echo "1. Open Thunderbird"

@@ -24,11 +24,12 @@ Perfect for:
 
 ## Features
 
-- **⌨️ Keyboard Shortcut**: Press `Ctrl+Shift+Q` (or `Cmd+Shift+Q` on Mac) to instantly filter by sender
+- **⌨️ Keyboard Shortcut**: Press `Ctrl+Shift+Q` (Control key on Mac as well) to instantly filter by sender
 - **🖱️ Context Menu**: Right-click any email to filter all messages from that sender
 - **📊 Sender Statistics**: Press `Ctrl+Shift+W` to see a table of senders with most emails
 - **🗑️ Bulk Delete**: Delete all emails from a sender directly from the statistics table
 - **📧 Email Preview**: Expand any sender to see email subjects and preview text for verification
+- **🔄 Live Updates**: The statistics table refreshes automatically when mail arrives, is moved or deleted
 - **🚀 Quick Filter Integration**: Uses Thunderbird's built-in Quick Filter for instant results
 - **🎯 Smart Detection**: Works whether you're viewing an email or selecting from the list
 - **⚙️ Customizable**: Change the keyboard shortcuts to your preference
@@ -36,8 +37,10 @@ Perfect for:
 
 ## Requirements
 
-- Mozilla Thunderbird 115.0 to 140.x (ESR and regular versions)
+- Mozilla Thunderbird 128 or newer (128 ESR, 140 ESR, 153 ESR and the monthly release channel)
 - Works on Windows, macOS, and Linux
+
+The extension uses Manifest V3, which Thunderbird officially supports since version 128. Older Thunderbird versions (115 and below) are no longer supported.
 
 ## Installation
 
@@ -78,7 +81,7 @@ chmod +x build.sh
 ### Method 1: Keyboard Shortcut (Fastest!)
 
 1. Select any email in your message list or open an email
-2. Press **`Ctrl+Shift+Q`** (Linux/Windows) or **`Cmd+Shift+Q`** (Mac)
+2. Press **`Ctrl+Shift+Q`** (on Mac: **`Control+Shift+Q`**, not Cmd)
 3. The quick filter instantly shows all emails from that sender
 
 ### Method 2: Right-Click Context Menu
@@ -90,12 +93,12 @@ chmod +x build.sh
 
 ### Method 3: Sender Statistics Table
 
-1. Press **`Ctrl+Shift+W`** (Linux/Windows) or **`Cmd+Shift+W`** (Mac)
-2. A new tab opens showing senders with the most emails
+1. Press **`Ctrl+Shift+W`** (on Mac: **`Control+Shift+W`**)
+2. A tab opens showing the senders with the most emails in your inboxes (if the tab is already open, it is focused instead)
 3. Click any row to filter by that sender
-4. Use the delete button to remove all emails from a sender
+4. Use the delete button to move all emails from a sender to the Trash
 5. Use the preview button to expand and see email subjects and preview text
-6. **Auto-refresh**: Statistics update automatically every 5 seconds while the tab is open
+6. **Auto-refresh**: Statistics update automatically when mail arrives, is moved or deleted (plus a safety refresh every 30 seconds)
 7. **Manual refresh**: Click the "Refresh" button to update immediately
 8. Load more entries with the "Load More" button
 
@@ -111,8 +114,8 @@ chmod +x build.sh
 
 ```
 Plugin_Thunderbird_FilterBySender/
-├── manifest.json          # Extension manifest (Manifest V2)
-├── background.js          # Background script for filtering logic
+├── manifest.json          # Extension manifest (Manifest V3)
+├── background.js          # Background script (event page) for filtering, statistics and deletion
 ├── sender-stats.html      # Sender statistics page
 ├── sender-stats.js        # Statistics page JavaScript
 ├── generate_icons.py      # Icon generation script
@@ -147,11 +150,10 @@ zip -r filter-by-sender.xpi manifest.json background.js sender-stats.html sender
 
 This extension uses minimal permissions following the principle of least privilege:
 
-- `messagesRead`: Read message metadata to get sender information
-- `accountsRead`: Access account information to list accounts and folders
-- `tabs`: Access the current tab to identify selected messages
+- `messagesRead`: Read message metadata to get sender information and message previews
+- `accountsRead`: Access account information to find the inbox folders
 - `menus`: Create the right-click context menu option
-- `messagesDelete`: Delete emails from the sender statistics table
+- `messagesDelete`: Move emails to the Trash from the sender statistics table
 
 No data is collected, stored, or transmitted outside of Thunderbird.
 
@@ -159,7 +161,7 @@ No data is collected, stored, or transmitted outside of Thunderbird.
 
 ### Extension Not Working?
 
-1. **Check Thunderbird version**: Must be 115.0 to 140.x
+1. **Check Thunderbird version**: Must be 128 or newer
 
    - Help → About Thunderbird
 
@@ -211,7 +213,8 @@ This extension:
 
 ## Version History
 
-- **v1.3.1** (Current): Added "Don't show again in this session" checkbox to delete confirmation dialog
+- **v2.0.0** (Current): Migrated to Manifest V3 (Thunderbird 128+). Statistics refresh automatically on mail changes instead of polling every 5 seconds, faster preview and delete via message queries, real preview text from the message body, the statistics tab is reused instead of opened twice, inline error messages instead of alert dialogs, the `tabs` permission is no longer needed, and several bug fixes (case-insensitive sender grouping, error handling)
+- **v1.3.1**: Added "Don't show again in this session" checkbox to delete confirmation dialog
 - **v1.3.0**: Added email preview accordion to sender statistics table
 - **v1.2.1**: Added auto-refresh functionality for sender statistics (5s interval, 24h time format)
 - **v1.2.0**: Added sender statistics table with bulk delete functionality

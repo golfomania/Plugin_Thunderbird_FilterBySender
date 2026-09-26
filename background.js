@@ -1,575 +1,434 @@
-// Background script for Filter by sender extension
+// Background script (Manifest V3 event page) for the "Filter by sender" extension.
+//
+// Requires Thunderbird 128 or newer.
 
-// Create context menu when extension loads
-browser.runtime.onStartup.addListener(() => {
-  browser.menus.create({
-    id: "filter-by-sender",
-    title: "Find all emails from this sender",
-    contexts: ["message_list"],
+const MENU_FILTER_BY_SENDER = "filter-by-sender";
+const MENU_OPEN_SENDER_STATS = "open-sender-stats";
+const STATS_PAGE_URL = browser.runtime.getURL("sender-stats.html");
+
+// Sender statistics are cached briefly so that a page load followed by
+// "Load more" or an automatic refresh does not rescan every inbox again.
+const STATS_CACHE_TTL_MS = 10 * 1000;
+let statsCache = null;
+
+// ---------------------------------------------------------------------------
+// Menus
+// ---------------------------------------------------------------------------
+
+// In Manifest V3 menu entries survive the termination of the background page
+// and even extension restarts. Re-creating an existing entry raises an error,
+// which this helper swallows so that it can be called unconditionally.
+function createMenuEntry(properties) {
+  return new Promise((resolve) => {
+    browser.menus.create(properties, () => {
+      const error = browser.runtime.lastError;
+      if (error && !error.message.includes("already exists")) {
+        console.error("Filter by sender: could not create menu entry", error);
+      }
+      resolve();
+    });
   });
-
-  browser.menus.create({
-    id: "open-sender-stats",
-    title: "Open sender statistics table",
-    contexts: ["message_list"],
-  });
-});
-
-browser.runtime.onInstalled.addListener(() => {
-  browser.menus.create({
-    id: "filter-by-sender",
-    title: "Find all emails from this sender",
-    contexts: ["message_list"],
-  });
-
-  browser.menus.create({
-    id: "open-sender-stats",
-    title: "Open sender statistics table",
-    contexts: ["message_list"],
-  });
-});
-
-// Add menu click listener
-browser.menus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId === "filter-by-sender") {
-    await handleContextMenuClick(info, tab);
-  } else if (info.menuItemId === "open-sender-stats") {
-    try {
-      // Open sender statistics tab
-      await browser.tabs.create({
-        url: browser.runtime.getURL("sender-stats.html"),
-        active: true,
-      });
-    } catch (error) {
-      console.error("Error opening sender stats from context menu:", error);
-    }
-  }
-});
-
-// Handle context menu clicks
-async function handleContextMenuClick(info, tab) {
-  try {
-    // Get the selected message
-    const messageList = await browser.mailTabs.getSelectedMessages();
-    if (
-      messageList &&
-      messageList.messages &&
-      messageList.messages.length > 0
-    ) {
-      const message = messageList.messages[0];
-      await filterBySender(message.author);
-    }
-  } catch (error) {
-    console.error("Error handling context menu click:", error);
-  }
 }
 
-// Handle keyboard shortcut command
-browser.commands.onCommand.addListener(async (command) => {
-  if (command === "filter-by-sender") {
-    console.log("Keyboard shortcut triggered for filter-by-sender");
+createMenuEntry({
+  id: MENU_FILTER_BY_SENDER,
+  title: "Find all emails from this sender",
+  contexts: ["message_list"],
+});
 
-    try {
-      // Get the currently displayed message
-      const tabs = await browser.tabs.query({
-        active: true,
-        currentWindow: true,
-      });
+createMenuEntry({
+  id: MENU_OPEN_SENDER_STATS,
+  title: "Open sender statistics table",
+  contexts: ["message_list"],
+});
 
-      if (tabs && tabs.length > 0) {
-        const currentTab = tabs[0];
-
-        // Check if we're viewing a message
-        const messageHeader = await browser.messageDisplay.getDisplayedMessage(
-          currentTab.id
-        );
-
-        if (messageHeader && messageHeader.author) {
-          await filterBySender(messageHeader.author);
-        } else {
-          // If no message is displayed, try to get selected messages from the list
-          const messageList = await browser.mailTabs.getSelectedMessages();
-          if (
-            messageList &&
-            messageList.messages &&
-            messageList.messages.length > 0
-          ) {
-            const message = messageList.messages[0];
-            await filterBySender(message.author);
-          } else {
-            console.log("No message selected to filter by sender");
-          }
-        }
+browser.menus.onClicked.addListener(async (info) => {
+  try {
+    if (info.menuItemId === MENU_FILTER_BY_SENDER) {
+      const message = info.selectedMessages?.messages?.[0];
+      if (message) {
+        await filterBySender(message.author);
       }
-    } catch (error) {
-      console.error("Error handling keyboard shortcut:", error);
+    } else if (info.menuItemId === MENU_OPEN_SENDER_STATS) {
+      await openStatsTab();
     }
-  } else if (command === "sender-stats") {
-    console.log("Keyboard shortcut triggered for sender-stats");
-
-    try {
-      // Open sender statistics tab
-      await browser.tabs.create({
-        url: browser.runtime.getURL("sender-stats.html"),
-        active: true,
-      });
-    } catch (error) {
-      console.error("Error opening sender stats:", error);
-    }
+  } catch (error) {
+    console.error("Filter by sender: menu action failed", error);
   }
 });
 
-// Function to filter messages by sender
+// ---------------------------------------------------------------------------
+// Keyboard shortcuts
+// ---------------------------------------------------------------------------
+
+browser.commands.onCommand.addListener(async (command, tab) => {
+  try {
+    if (command === "filter-by-sender") {
+      const message = await getActiveMessage(tab);
+      if (message) {
+        await filterBySender(message.author);
+      }
+    } else if (command === "sender-stats") {
+      await openStatsTab();
+    }
+  } catch (error) {
+    console.error(`Filter by sender: command "${command}" failed`, error);
+  }
+});
+
+// Returns the message the user is currently working with: the selection in a
+// mail tab, or the message shown in a message tab / window.
+async function getActiveMessage(tab) {
+  const tabId = tab?.id;
+
+  try {
+    const selected = await browser.mailTabs.getSelectedMessages(tabId);
+    if (selected?.messages?.length) {
+      return selected.messages[0];
+    }
+  } catch {
+    // Not a mail tab.
+  }
+
+  try {
+    const displayed = await browser.messageDisplay.getDisplayedMessages(tabId);
+    if (displayed?.messages?.length) {
+      return displayed.messages[0];
+    }
+  } catch {
+    // No message displayed.
+  }
+
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Quick filter
+// ---------------------------------------------------------------------------
+
 async function filterBySender(author) {
+  const { email } = parseAuthor(author);
+  if (!email) {
+    throw new Error(`Could not extract an email address from "${author}"`);
+  }
+  await applyQuickFilter(email);
+}
+
+// Activates the most suitable mail tab and applies the quick filter there.
+async function applyQuickFilter(email) {
+  if (typeof email !== "string" || !email.trim()) {
+    throw new Error("No sender email address given");
+  }
+
+  const candidates = [
+    { active: true, currentWindow: true },
+    { currentWindow: true },
+    {},
+  ];
+
+  let mailTab = null;
+  for (const queryInfo of candidates) {
+    const tabs = await browser.mailTabs.query(queryInfo);
+    if (tabs.length) {
+      mailTab = tabs[0];
+      break;
+    }
+  }
+
+  if (!mailTab) {
+    throw new Error("No mail tab found to apply the quick filter to");
+  }
+
+  await browser.tabs.update(mailTab.tabId, { active: true });
   try {
-    // Extract email address from author string (format: "Name <email@domain.com>")
-    const emailMatch = author.match(/<([^>]+)>/) || [null, author];
-    const emailAddress = emailMatch[1] || author;
-    await filterBySenderFromEmail(emailAddress);
+    await browser.windows.update(mailTab.windowId, { focused: true });
+  } catch {
+    // Focusing the window is best effort only.
+  }
+
+  await browser.mailTabs.setQuickFilter(mailTab.tabId, {
+    show: true,
+    text: { text: email, author: true },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Sender statistics tab
+// ---------------------------------------------------------------------------
+
+async function openStatsTab() {
+  // If the statistics page is already open, focus it instead of opening a
+  // second copy. The page answers the ping with its tab id.
+  try {
+    const reply = await browser.runtime.sendMessage({ action: "pingStatsTab" });
+    if (reply?.tabId !== undefined) {
+      await browser.tabs.update(reply.tabId, { active: true });
+      return;
+    }
+  } catch {
+    // No stats page is listening.
+  }
+
+  await browser.tabs.create({ url: STATS_PAGE_URL, active: true });
+}
+
+// ---------------------------------------------------------------------------
+// Messages from the statistics page
+// ---------------------------------------------------------------------------
+
+browser.runtime.onMessage.addListener((message) => {
+  switch (message?.action) {
+    case "getSenderStats":
+      return respond(() => getSenderStatistics(message.offset, message.limit));
+    case "filterBySenderFromStats":
+      return respond(() => applyQuickFilter(message.email));
+    case "deleteAllEmailsFromSender":
+      return respond(async () => ({
+        deletedCount: await deleteAllEmailsFromSender(message.email),
+      }));
+    case "getEmailPreviews":
+      return respond(() => getEmailPreviews(message.email, message.limit));
+    default:
+      // Not for us (e.g. "pingStatsTab" is answered by the page itself).
+      return undefined;
+  }
+});
+
+async function respond(handler) {
+  try {
+    const result = await handler();
+    return { success: true, ...(result || {}) };
   } catch (error) {
-    console.error("Error in filterBySender:", error);
-    console.log(
-      `Failed to filter. Please manually search for: ${emailAddress}`
-    );
+    console.error("Filter by sender: request failed", error);
+    return { success: false, error: error?.message || String(error) };
   }
 }
 
-// Function to filter messages by email address
-async function filterBySenderFromEmail(emailAddress) {
-  console.log("filterBySenderFromEmail called with:", emailAddress);
-  try {
-    // Get the current mail tab
-    console.log("Getting current mail tab...");
-    const mailTab = await browser.mailTabs.getCurrent();
-    console.log("Current mail tab:", mailTab);
+// ---------------------------------------------------------------------------
+// Change notifications for the statistics page
+// ---------------------------------------------------------------------------
 
-    if (mailTab) {
-      // Set quick filter to filter by sender
-      try {
-        console.log("Setting quick filter for:", emailAddress);
-        await browser.mailTabs.setQuickFilter({
-          text: {
-            text: emailAddress,
-            author: true, // Filter by author/sender
-          },
-        });
-        console.log(`Quick filter set for: ${emailAddress}`);
-      } catch (quickFilterError) {
-        console.error("Quick filter error:", quickFilterError);
-        console.log("Quick filter not supported, trying alternative method");
+let notifyTimer = null;
+
+function notifyStatsPage() {
+  statsCache = null;
+  if (notifyTimer) {
+    clearTimeout(notifyTimer);
+  }
+  notifyTimer = setTimeout(() => {
+    notifyTimer = null;
+    browser.runtime.sendMessage({ action: "updateStats" }).catch(() => {
+      // No stats page open.
+    });
+  }, 1000);
+}
+
+browser.messages.onNewMailReceived.addListener(notifyStatsPage);
+browser.messages.onDeleted.addListener(notifyStatsPage);
+browser.messages.onMoved.addListener(notifyStatsPage);
+browser.messages.onCopied.addListener(notifyStatsPage);
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+// Splits an author header such as `"Jane Doe" <jane@example.com>` into a
+// display name and a lower-cased email address.
+function parseAuthor(author) {
+  if (!author) {
+    return { name: null, email: null };
+  }
+
+  const match = author.match(/^\s*("?)(.*?)\1\s*<([^>]+)>\s*$/);
+  if (match) {
+    const name = match[2].trim();
+    return {
+      name: name || null,
+      email: match[3].trim().toLowerCase(),
+    };
+  }
+
+  return { name: null, email: author.trim().toLowerCase() };
+}
+
+// All real inbox folders (unified and virtual folders are excluded so that
+// no message is counted twice).
+async function getInboxFolders() {
+  const folders = await browser.folders.query({ specialUse: ["inbox"] });
+  return folders.filter((folder) => !folder.isVirtual && !folder.isUnified);
+}
+
+// Iterates over every message of a paginated MessageList.
+async function* iterateMessages(firstPage) {
+  let page = await firstPage;
+  yield* page.messages;
+  while (page.id) {
+    page = await browser.messages.continueList(page.id);
+    yield* page.messages;
+  }
+}
+
+// Every inbox message from the given sender across all accounts.
+async function queryMessagesFromSender(email) {
+  if (typeof email !== "string" || !email.trim()) {
+    throw new Error("No sender email address given");
+  }
+
+  const folders = await getInboxFolders();
+  if (!folders.length) {
+    return [];
+  }
+
+  const messages = [];
+  for await (const message of iterateMessages(
+    browser.messages.query({
+      author: email,
+      folderId: folders.map((folder) => folder.id),
+    })
+  )) {
+    messages.push(message);
+  }
+  return messages;
+}
+
+// ---------------------------------------------------------------------------
+// Statistics
+// ---------------------------------------------------------------------------
+
+async function scanInboxes() {
+  const folders = await getInboxFolders();
+  const senderMap = new Map();
+  let totalEmails = 0;
+
+  for (const folder of folders) {
+    for await (const message of iterateMessages(
+      browser.messages.list(folder.id)
+    )) {
+      const { name, email } = parseAuthor(message.author);
+      if (!email) {
+        continue;
       }
-    } else {
-      console.log("No mail tab found - user needs to be in a mail tab");
-      // Try to find and switch to a mail tab
-      const allTabs = await browser.tabs.query({});
-      console.log("All tabs:", allTabs);
+      totalEmails++;
 
-      // Look for Thunderbird main window (usually the first non-extension tab)
-      console.log("Looking for main Thunderbird tab...");
-      console.log(
-        "Tab URLs:",
-        allTabs.map((tab) => ({ id: tab.id, url: tab.url, title: tab.title }))
-      );
-
-      // Try multiple approaches to find the Thunderbird tab
-      let mainTab = allTabs.find(
-        (tab) =>
-          tab.url &&
-          !tab.url.includes("moz-extension") &&
-          !tab.url.includes("about:") &&
-          !tab.url.includes("chrome://") &&
-          tab.url !== "undefined" &&
-          tab.url !== ""
-      );
-
-      // If not found, try to find by title or other properties
-      if (!mainTab) {
-        console.log("No tab found by URL, trying by title...");
-        mainTab = allTabs.find(
-          (tab) =>
-            tab.title &&
-            (tab.title.includes("Thunderbird") ||
-              tab.title.includes("Inbox") ||
-              tab.title.includes("Mail"))
-        );
-      }
-
-      // If still not found, use the first non-extension tab
-      if (!mainTab) {
-        console.log("No tab found by title, using first non-extension tab...");
-        mainTab = allTabs.find(
-          (tab) => tab.url && !tab.url.includes("moz-extension")
-        );
-      }
-
-      if (mainTab) {
-        console.log("Found main Thunderbird tab:", mainTab);
-        await browser.tabs.update(mainTab.id, { active: true });
-        console.log("Switched to main Thunderbird tab");
-
-        // Wait a moment for the tab to become active
-        await new Promise((resolve) => setTimeout(resolve, 200));
-
-        // Try again to get the current mail tab
-        const newMailTab = await browser.mailTabs.getCurrent();
-        console.log("Current mail tab after switch:", newMailTab);
-
-        if (newMailTab) {
-          try {
-            console.log("Setting quick filter for:", emailAddress);
-            await browser.mailTabs.setQuickFilter({
-              text: {
-                text: emailAddress,
-                author: true, // Filter by author/sender
-              },
-            });
-            console.log(`Quick filter set for: ${emailAddress}`);
-          } catch (quickFilterError) {
-            console.error("Quick filter error after switch:", quickFilterError);
-          }
+      const entry = senderMap.get(email);
+      if (entry) {
+        entry.count++;
+        if (!entry.name && name) {
+          entry.name = name;
         }
       } else {
-        console.log("No main Thunderbird tab found - this should not happen");
-        console.log(
-          "Available tabs:",
-          allTabs.map((tab) => ({
-            id: tab.id,
-            url: tab.url,
-            title: tab.title,
-            active: tab.active,
-          }))
-        );
-
-        // As a last resort, try to use the first tab that's not the stats tab
-        const nonStatsTab = allTabs.find(
-          (tab) => tab.url && !tab.url.includes("sender-stats.html")
-        );
-
-        if (nonStatsTab) {
-          console.log("Using non-stats tab:", nonStatsTab);
-          await browser.tabs.update(nonStatsTab.id, { active: true });
-          console.log("Switched to non-stats tab");
-
-          // Wait a moment for the tab to become active
-          await new Promise((resolve) => setTimeout(resolve, 200));
-
-          // Try again to get the current mail tab
-          const newMailTab = await browser.mailTabs.getCurrent();
-          console.log("Current mail tab after switch:", newMailTab);
-
-          if (newMailTab) {
-            try {
-              console.log("Setting quick filter for:", emailAddress);
-              await browser.mailTabs.setQuickFilter({
-                text: {
-                  text: emailAddress,
-                  author: true, // Filter by author/sender
-                },
-              });
-              console.log(`Quick filter set for: ${emailAddress}`);
-            } catch (quickFilterError) {
-              console.error(
-                "Quick filter error after switch:",
-                quickFilterError
-              );
-            }
-          }
-        } else {
-          console.log("No suitable tab found to switch to");
-        }
+        senderMap.set(email, { email, name, count: 1 });
       }
     }
-
-    console.log(`Filtering emails from: ${emailAddress}`);
-  } catch (error) {
-    console.error("Error in filterBySenderFromEmail:", error);
-    console.log(
-      `Failed to filter. Please manually search for: ${emailAddress}`
-    );
-    throw error; // Re-throw to be caught by caller
   }
+
+  const senders = Array.from(senderMap.values()).sort(
+    (a, b) => b.count - a.count || a.email.localeCompare(b.email)
+  );
+
+  return { senders, totalEmails, inboxCount: folders.length };
 }
 
-// Handle messages from sender stats page
-browser.runtime.onMessage.addListener(async (message, sender, sendResponse) => {
-  if (message.action === "getSenderStats") {
-    try {
-      const { offset = 0, limit = 50 } = message;
-      const stats = await getSenderStatistics(offset, limit);
-      return { success: true, ...stats };
-    } catch (error) {
-      console.error("Error getting sender stats:", error);
-      return { success: false, error: error.message };
-    }
-  }
-
-  if (message.action === "filterBySenderFromStats") {
-    console.log("Received filterBySenderFromStats message:", message);
-    try {
-      // For stats page, we already have just the email address
-      console.log("Calling filterBySenderFromEmail with:", message.email);
-      await filterBySenderFromEmail(message.email);
-      console.log("Filter applied successfully");
-      return { success: true };
-    } catch (error) {
-      console.error("Error filtering by sender from stats:", error);
-      return { success: false, error: error.message };
-    }
-  }
-
-  if (message.action === "deleteAllEmailsFromSender") {
-    try {
-      const deletedCount = await deleteAllEmailsFromSender(message.email);
-      return { success: true, deletedCount };
-    } catch (error) {
-      console.error("Error deleting emails from sender:", error);
-      return { success: false, error: error.message };
-    }
-  }
-
-  if (message.action === "getEmailPreviews") {
-    try {
-      const previews = await getEmailPreviews(message.email, message.limit);
-      return { success: true, previews };
-    } catch (error) {
-      console.error("Error getting email previews:", error);
-      return { success: false, error: error.message };
-    }
-  }
-});
-
-// Get sender statistics
 async function getSenderStatistics(offset = 0, limit = 50) {
+  if (!statsCache || Date.now() - statsCache.time > STATS_CACHE_TTL_MS) {
+    statsCache = { time: Date.now(), data: await scanInboxes() };
+  }
+
+  const { senders, totalEmails, inboxCount } = statsCache.data;
+  return {
+    senders: senders.slice(offset, offset + limit),
+    total: senders.length,
+    totalEmails,
+    inboxCount,
+    offset,
+    limit,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Delete
+// ---------------------------------------------------------------------------
+
+const DELETE_BATCH_SIZE = 500;
+
+async function deleteAllEmailsFromSender(email) {
+  const messages = await queryMessagesFromSender(email);
+  const ids = messages.map((message) => message.id);
+
+  for (let i = 0; i < ids.length; i += DELETE_BATCH_SIZE) {
+    await browser.messages.delete(ids.slice(i, i + DELETE_BATCH_SIZE));
+  }
+
+  statsCache = null;
+  return ids.length;
+}
+
+// ---------------------------------------------------------------------------
+// Previews
+// ---------------------------------------------------------------------------
+
+const PREVIEW_TEXT_LENGTH = 200;
+
+async function getEmailPreviews(email, limit = 10) {
+  const messages = await queryMessagesFromSender(email);
+  messages.sort((a, b) => new Date(b.date) - new Date(a.date));
+
+  const previews = await Promise.all(
+    messages.slice(0, limit).map(async (message) => ({
+      id: message.id,
+      subject: message.subject || "(No subject)",
+      previewText: await getPreviewText(message.id),
+      date: new Date(message.date).getTime(),
+      read: message.read,
+    }))
+  );
+
+  return { previews };
+}
+
+async function getPreviewText(messageId) {
   try {
-    // Get all accounts
-    const accounts = await browser.accounts.list();
-    const senderMap = new Map();
-
-    for (const account of accounts) {
-      // Get inbox folder for each account
-      const inboxFolder = account.folders.find(
-        (folder) => folder.type === "inbox"
-      );
-
-      if (inboxFolder) {
-        // Get all messages from inbox with pagination
-        let messageList = await browser.messages.list(inboxFolder.id);
-        let allMessages = [...messageList.messages];
-
-        // Handle pagination if there are more messages
-        let currentId = messageList.id;
-        while (currentId) {
-          try {
-            const nextList = await browser.messages.continueList(currentId);
-            allMessages = allMessages.concat(nextList.messages);
-            currentId = nextList.id;
-          } catch (error) {
-            // No more messages or error
-            break;
-          }
-        }
-
-        console.log(
-          `Processing ${allMessages.length} messages from account ${account.id}`
-        );
-
-        for (const message of allMessages) {
-          const author = message.author;
-          if (author) {
-            // Extract email and name
-            const emailMatch = author.match(/<([^>]+)>/) || [null, author];
-            const emailAddress = emailMatch[1] || author;
-            const nameMatch = author.match(/^([^<]+)</);
-            const senderName = nameMatch ? nameMatch[1].trim() : null;
-
-            if (senderMap.has(emailAddress)) {
-              senderMap.get(emailAddress).count++;
-            } else {
-              senderMap.set(emailAddress, {
-                email: emailAddress,
-                name: senderName,
-                count: 1,
-              });
-            }
-          }
-        }
-      }
+    const parts = await browser.messages.listInlineTextParts(messageId);
+    const part =
+      parts.find((p) => p.contentType === "text/plain") ||
+      parts.find((p) => p.contentType === "text/html") ||
+      parts[0];
+    if (!part) {
+      return "";
     }
 
-    // Convert to array and sort by count
-    const senders = Array.from(senderMap.values()).sort(
-      (a, b) => b.count - a.count
-    );
+    let text = part.content;
+    if (part.contentType === "text/html") {
+      text = await htmlToPlainText(text);
+    }
 
-    // Calculate total emails analyzed
-    const totalEmails = senders.reduce((sum, sender) => sum + sender.count, 0);
-
-    // Apply pagination
-    const total = senders.length;
-    const paginatedSenders = senders.slice(offset, offset + limit);
-
-    return {
-      senders: paginatedSenders,
-      total: total,
-      totalEmails: totalEmails,
-      offset: offset,
-      limit: limit,
-    };
+    text = text.replace(/\s+/g, " ").trim();
+    return text.length > PREVIEW_TEXT_LENGTH
+      ? `${text.slice(0, PREVIEW_TEXT_LENGTH)}…`
+      : text;
   } catch (error) {
-    console.error("Error getting sender statistics:", error);
-    throw error;
+    console.error("Filter by sender: could not read message body", error);
+    return "";
   }
 }
 
-// Delete all emails from a specific sender
-async function deleteAllEmailsFromSender(emailAddress) {
-  try {
-    let totalDeleted = 0;
-
-    // Get all accounts
-    const accounts = await browser.accounts.list();
-
-    for (const account of accounts) {
-      // Get inbox folder for each account
-      const inboxFolder = account.folders.find(
-        (folder) => folder.type === "inbox"
-      );
-
-      if (inboxFolder) {
-        // Get all messages from inbox with pagination
-        let messageList = await browser.messages.list(inboxFolder.id);
-        let allMessages = [...messageList.messages];
-
-        // Handle pagination if there are more messages
-        let currentId = messageList.id;
-        while (currentId) {
-          try {
-            const nextList = await browser.messages.continueList(currentId);
-            allMessages = allMessages.concat(nextList.messages);
-            currentId = nextList.id;
-          } catch (error) {
-            // No more messages or error
-            break;
-          }
-        }
-
-        // Filter messages from the specific sender
-        const messagesToDelete = allMessages.filter((message) => {
-          if (!message.author) return false;
-          const emailMatch = message.author.match(/<([^>]+)>/) || [
-            null,
-            message.author,
-          ];
-          const authorEmail = emailMatch[1] || message.author;
-          return authorEmail === emailAddress;
-        });
-
-        // Delete messages
-        if (messagesToDelete.length > 0) {
-          const messageIds = messagesToDelete.map((msg) => msg.id);
-          await browser.messages.delete(messageIds);
-          totalDeleted += messageIds.length;
-        }
-      }
+async function htmlToPlainText(html) {
+  // messengerUtilities.convertToPlainText exists since Thunderbird 137.
+  if (browser.messengerUtilities?.convertToPlainText) {
+    try {
+      return await browser.messengerUtilities.convertToPlainText(html);
+    } catch {
+      // Fall through to the simple conversion below.
     }
-
-    console.log(`Deleted ${totalDeleted} emails from ${emailAddress}`);
-    return totalDeleted;
-  } catch (error) {
-    console.error("Error deleting emails from sender:", error);
-    throw error;
   }
-}
-
-// Get email previews for a specific sender
-async function getEmailPreviews(emailAddress, limit = 10) {
-  try {
-    console.log("getEmailPreviews called with:", emailAddress, "limit:", limit);
-    const previews = [];
-
-    // Get all accounts
-    const accounts = await browser.accounts.list();
-    console.log("Found accounts:", accounts.length);
-
-    for (const account of accounts) {
-      // Get inbox folder for each account
-      const inboxFolder = account.folders.find(
-        (folder) => folder.type === "inbox"
-      );
-
-      if (inboxFolder) {
-        // Get all messages from inbox with pagination
-        let messageList = await browser.messages.list(inboxFolder.id);
-        let allMessages = [...messageList.messages];
-
-        // Handle pagination if there are more messages
-        let currentId = messageList.id;
-        while (currentId) {
-          try {
-            const nextList = await browser.messages.continueList(currentId);
-            allMessages = allMessages.concat(nextList.messages);
-            currentId = nextList.id;
-          } catch (error) {
-            // No more messages or error
-            break;
-          }
-        }
-
-        // Filter messages from the specific sender
-        const messagesFromSender = allMessages.filter((message) => {
-          if (!message.author) return false;
-          const emailMatch = message.author.match(/<([^>]+)>/) || [
-            null,
-            message.author,
-          ];
-          const authorEmail = emailMatch[1] || message.author;
-          return authorEmail === emailAddress;
-        });
-
-        console.log(
-          `Found ${messagesFromSender.length} messages from ${emailAddress}`
-        );
-
-        // Get previews for each message
-        for (const message of messagesFromSender.slice(0, limit)) {
-          try {
-            // Get full message details
-            const fullMessage = await browser.messages.get(message.id);
-
-            previews.push({
-              id: message.id,
-              subject: fullMessage.subject || "No Subject",
-              previewText: fullMessage.previewText || "",
-              date: fullMessage.date,
-              read: fullMessage.read,
-            });
-          } catch (error) {
-            console.error("Error getting message details:", error);
-            // Fallback to basic info
-            previews.push({
-              id: message.id,
-              subject: message.subject || "No Subject",
-              previewText: "",
-              date: message.date,
-              read: message.read,
-            });
-          }
-        }
-
-        // Stop if we have enough previews
-        if (previews.length >= limit) {
-          break;
-        }
-      }
-    }
-
-    // Sort by date (newest first)
-    previews.sort((a, b) => new Date(b.date) - new Date(a.date));
-
-    console.log(`Returning ${previews.length} previews for ${emailAddress}`);
-    return previews.slice(0, limit);
-  } catch (error) {
-    console.error("Error getting email previews:", error);
-    throw error;
-  }
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'");
 }

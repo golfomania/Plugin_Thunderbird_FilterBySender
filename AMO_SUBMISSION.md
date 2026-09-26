@@ -4,11 +4,11 @@
 
 ### ✅ Extension Requirements
 
-- [x] **Manifest Version**: Using Manifest V2 (correct for Thunderbird)
-- [x] **Minimum Version**: Set to Thunderbird 115.0 (latest ESR)
+- [x] **Manifest Version**: Using Manifest V3 (officially supported since Thunderbird 128)
+- [x] **Minimum Version**: Set to Thunderbird 128.0 (oldest supported ESR)
 - [x] **Extension ID**: Uses proper format `filter-by-sender@martinloeffler`
-- [x] **Version Number**: Follows semantic versioning (1.1.0)
-- [x] **Permissions**: Minimal permissions (only messagesRead, tabs, menus)
+- [x] **Version Number**: Follows semantic versioning (2.0.0)
+- [x] **Permissions**: Minimal permissions (messagesRead, accountsRead, menus, messagesDelete)
 - [x] **Icons**: All required sizes including 128px for AMO
 - [x] **License**: MIT License included
 
@@ -71,6 +71,9 @@ Filter all emails from the same sender instantly with a single keyboard shortcut
 **Key Features:**
 • Press Ctrl+Shift+Q to instantly filter by sender (customizable)
 • Right-click any email and select "Find all emails from this sender"
+• Press Ctrl+Shift+W for a sender statistics table of your inboxes
+• Move all emails from a sender to the Trash with one click
+• Preview subjects and text of a sender's emails before deleting
 • Integrates seamlessly with Thunderbird's Quick Filter
 • Works with selected emails or when viewing messages
 • Zero configuration needed - works out of the box
@@ -87,16 +90,16 @@ Filter all emails from the same sender instantly with a single keyboard shortcut
 • Minimal permissions
 • 100% open source
 
-**Keyboard Shortcut:**
-Default: Ctrl+Shift+Q (Cmd+Shift+Q on Mac)
+**Keyboard Shortcuts:**
+Default: Ctrl+Shift+Q and Ctrl+Shift+W (Control+Shift on Mac as well)
 Customizable via Add-ons → Manage Extension Shortcuts
 ```
 
 #### Technical Details
 
-- **Thunderbird Compatibility**: 115.0 - 140.\*
-- **Extension Type**: WebExtension (Manifest V2)
-- **Permissions Required**: messagesRead, tabs, menus
+- **Thunderbird Compatibility**: 128.0 and newer
+- **Extension Type**: WebExtension (Manifest V3)
+- **Permissions Required**: messagesRead, accountsRead, menus, messagesDelete
 
 ### 3. Upload Files
 
@@ -114,6 +117,17 @@ Create screenshots showing:
 ### 5. Version Notes
 
 ```
+Version 2.0.0:
+- Migrated to Manifest V3 (requires Thunderbird 128 or newer)
+- Sender statistics refresh automatically on new, moved or deleted mail
+- Faster previews and deletion using message queries
+- Real preview text from the message body
+- Removed the "tabs" permission
+- Bug fixes and cleanup
+
+Version 1.3.x:
+- Sender statistics table with preview and bulk delete
+
 Version 1.1.3:
 - Extended compatibility to Thunderbird 140.x ESR
 - Support for latest Thunderbird versions including Flatpak
@@ -194,4 +208,4 @@ When updating the extension:
 
 - The extension is named "Filter by sender" for better discoverability
 - The repository is named "Plugin_Thunderbird_FilterBySender" to match the extension purpose
-- AMO requires the extension to work with the latest Thunderbird ESR (currently 115.x)
+- AMO requires the extension to work with the latest Thunderbird ESR (currently 153.x)
