@@ -44,9 +44,9 @@ The extension uses Manifest V3, which Thunderbird officially supports since vers
 
 ## Installation
 
-### From Mozilla Add-ons (Recommended)
+### From Thunderbird Add-ons (Recommended)
 
-_Coming soon - pending review_
+Install directly from [addons.thunderbird.net](https://addons.thunderbird.net/thunderbird/addon/filter-by-sender/), or in Thunderbird: **Menu (≡)** → **Add-ons and Themes** → search for "Filter by sender".
 
 ### Manual Installation
 
@@ -240,8 +240,6 @@ For issues, feature requests, or questions:
 Created by Martin Loeffler
 
 ---
-
-**Note**: This extension is pending review for listing on addons.mozilla.org (AMO). Until then, please use the manual installation method.
 
 ## Repository Name
 
